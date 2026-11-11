@@ -88,6 +88,19 @@ dialog{container:records / inline-size}
  #purchasesView th:has(#selectAllRetiradaPurchases){display:flex;align-items:center;width:auto;text-align:start}
  #selectAllRetiradaPurchases{width:18px;height:18px;margin:0}
 }
+/* Paired foreground/background colors for form controls and secondary surfaces. */
+:root{color-scheme:light}
+:root[data-theme=night]{color-scheme:dark}
+:root :is(input,select,textarea){background-color:var(--panel);color:var(--text);border-color:var(--line);caret-color:var(--text)}
+:root :is(input,textarea)::placeholder{color:var(--muted);opacity:1}
+:root :is(input,select,textarea):disabled{background-color:var(--panel-soft);color:var(--muted);opacity:1}
+:root input:autofill{box-shadow:0 0 0 1000px var(--panel) inset;color:var(--text)}
+:root input:-webkit-autofill{-webkit-box-shadow:0 0 0 1000px var(--panel) inset;-webkit-text-fill-color:var(--text);caret-color:var(--text)}
+:root :is(.details-item,.history-item,.account-bulk-row,.import-preview-header,.import-preview-header span,.product-button,.photo-preview,.details-photo,.purchase-item-chip,#amazonEditorNotice),
+:root .dre-summary div{background-color:var(--panel-soft);color:var(--text);border-color:var(--line)}
+:root[data-theme=night] .status-pill{background-color:var(--panel-soft);border:1px solid var(--line)}
+:root .login-overlay{background:var(--bg)}
+:root .user-panel{color:var(--text)}
 </style></head>
   <body>
     <aside class="sidebar" aria-label="Navegacao principal">
