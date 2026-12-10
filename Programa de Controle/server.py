@@ -150,7 +150,7 @@ def registered_company(code):
     if not COMPANY_CODE.fullmatch(code):
         return None
     with open_connection() as connection:
-        row = fetchone(connection, "SELECT code, name, namespace FROM companies WHERE code = ?", (code,))
+        row = fetchone(connection, "SELECT code, name, namespace FROM companies WHERE code = ? AND archived_at IS NULL", (code,))
         return dict(row) if row else None
 
 
@@ -334,6 +334,7 @@ def migrate_schema(connection, *, primary=True, commit=True):
     if primary:
         connection.execute("""CREATE TABLE IF NOT EXISTS companies (
             code TEXT PRIMARY KEY, name TEXT NOT NULL, namespace TEXT NOT NULL UNIQUE)""")
+        ensure_column(connection, "companies", "archived_at", "BIGINT" if is_postgres() else "INTEGER")
     if commit:
         connection.commit()
 
@@ -653,6 +654,18 @@ def handle_companies(handler):
             write_json(handler, 403, {"error": "Somente o administrador da empresa principal pode cadastrar empresas."})
             return
         payload = read_json(handler)
+        if payload.get("action") == "archive":
+            code = str(payload.get("code") or "").strip().lower()
+            archived = fetchone(connection, """
+                UPDATE companies SET archived_at = ?
+                WHERE code = ? AND archived_at IS NULL RETURNING code
+            """, (now_ms(), code))
+            if not archived:
+                write_json(handler, 404, {"error": "Empresa ativa não encontrada."})
+                return
+            connection.commit()
+            write_json(handler, 200, {"company": {"code": code}})
+            return
         code = str(payload.get("code") or "").strip().lower()
         name = str(payload.get("name") or "").strip()
         email = normalize_email(payload.get("email"))
