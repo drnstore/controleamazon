@@ -154,12 +154,17 @@ function suggestDreUnitCost(product) {
 }
 function attachDreProductCosts(row, costs) {
   row.productCosts = costs;
-  row.querySelector(".dre-product-costs")?.remove();
-  const panel = document.createElement("details");
+  row.dreCostPanel?.remove();
+  row.querySelector(".dre-cost-open")?.remove();
+  const editor = dom.dreForm.querySelector(".dre-editor");
+  const panel = document.createElement("section");
   panel.className = "dre-product-costs";
-  panel.style.gridColumn = "1 / -1";
+  panel.hidden = true;
+  panel.setAttribute("aria-label", "Custos por produto");
+  row.dreCostPanel = panel;
   panel.innerHTML = `
-    <summary>Conferir e editar custos por produto</summary>
+    <button class="ghost-button dre-cost-back" type="button">Voltar ao lançamento</button>
+    <h3>Custos por produto</h3>
     <p>A sugestão usa o custo médio atual do Estoque. Se o saldo estiver zerado, usa o custo unitário do lote cadastrado mais recente com custo positivo. A quantidade usada é a de vendas menos devoluções, com mínimo de zero por item.</p>
     <p class="dre-cost-status" role="status"></p>
     <div class="dre-cost-items">${costs.map((item) => `
@@ -172,7 +177,31 @@ function attachDreProductCosts(row, costs) {
         </label>
         <span class="dre-cost-subtotal"></span>
       </div>`).join("")}</div>`;
-  row.appendChild(panel);
+  editor.after(panel);
+  const open = document.createElement("button");
+  open.type = "button";
+  open.className = "ghost-button dre-cost-open";
+  open.textContent = "Conferir e editar custos por produto";
+  open.style.gridColumn = "1 / -1";
+  row.appendChild(open);
+  const back = panel.querySelector(".dre-cost-back");
+  const showCosts = () => {
+    editor.hidden = true;
+    panel.hidden = false;
+    back.focus();
+  };
+  const showEditor = () => {
+    panel.hidden = true;
+    editor.hidden = false;
+    open.focus();
+  };
+  open.addEventListener("click", showCosts);
+  back.addEventListener("click", showEditor);
+  row.querySelector("[data-remove-dre-line]").addEventListener("click", () => panel.remove());
+  dom.dreForm.addEventListener("reset", () => {
+    panel.remove();
+    editor.hidden = false;
+  }, { once: true });
   const totalInput = row.querySelector(".dre-line-value");
   totalInput.readOnly = true;
   const update = () => {
@@ -196,8 +225,8 @@ function attachDreProductCosts(row, costs) {
     updateDrePreview();
   };
   panel.addEventListener("input", update);
-  panel.addEventListener("invalid", () => { panel.open = true; }, true);
-  if (costs.some((item) => item.unitCost === null && dreCostQuantity(item) > 0)) panel.open = true;
+  panel.addEventListener("invalid", () => { if (panel.hidden) showCosts(); }, true);
+
   update();
 }
 
@@ -207,7 +236,7 @@ function dreCostQuantity(item) {
 
 function readDreProductCosts(row) {
   if (!row.productCosts) return {};
-  const inputs = row.querySelectorAll(".dre-cost-unit");
+  const inputs = row.dreCostPanel.querySelectorAll(".dre-cost-unit");
   return {
     productCosts: row.productCosts.map((item, index) => ({
       ...item,
