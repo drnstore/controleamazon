@@ -92,6 +92,7 @@ async function populateDreFromAmazonCsv(event) {
         container.lastElementChild.dataset.csvFilled = "added";
       }
     }
+    fillDreProductCosts(preview.report.skuUnits || []);
     dom.dreRevenue.value = preview.report.totals.gross / 100;
     updateDrePreview();
   } catch (error) {
@@ -101,6 +102,102 @@ async function populateDreFromAmazonCsv(event) {
   }
 }
 
+
+function fillDreProductCosts(units) {
+  if (!units.length) return;
+  const costLabels = new Set(["custo de produtos", "custo dos produtos", "custo do produto", "cmv", "custo das mercadorias vendidas"]);
+  let row = [...dom.dreExpenseRows.querySelectorAll(".dre-line-row:not([hidden])")]
+    .find((item) => costLabels.has(normalizeDreCsvLabel(item.querySelector(".dre-line-label").value)));
+  // A cost previously entered by hand belongs to the existing closing.
+  if (row && !row.productCosts && toMoneyNumber(row.querySelector(".dre-line-value").value) !== 0) return;
+  if (!row) {
+    addDreLine("expense", { label: "Custo de produtos", value: "" });
+    row = dom.dreExpenseRows.lastElementChild;
+  }
+
+  const normalizeCode = (value) => String(value ?? "").trim().toUpperCase();
+  const findProducts = (field, code) => code ? products.filter((product) => normalizeCode(product[field]) === code) : [];
+  const saved = row.productCosts ? readDreProductCosts(row).productCosts : [];
+  const costs = units.map(({ sku, asin, sold, refunded }) => {
+    const skuCode = normalizeCode(sku);
+    const asinCode = normalizeCode(asin || sku);
+    const skuMatches = findProducts("sku", skuCode);
+    const matches = skuMatches.length ? skuMatches : findProducts("asin", asinCode);
+    const product = matches.length === 1 ? matches[0] : null;
+    const average = product ? calculateProduct(product).averageCost : 0;
+    const previous = saved.find((item) => item.sku === sku && item.asin === (asin || ""));
+    return {
+      sku, asin: asin || "", sold, refunded,
+      name: product?.name || previous?.name || "",
+      unitCost: previous?.unitCost ?? (average > 0 ? Number(average.toFixed(4)) : null),
+    };
+  });
+  attachDreProductCosts(row, costs);
+}
+
+function attachDreProductCosts(row, costs) {
+  row.productCosts = costs;
+  row.querySelector(".dre-product-costs")?.remove();
+  const panel = document.createElement("details");
+  panel.className = "dre-product-costs";
+  panel.style.gridColumn = "1 / -1";
+  panel.innerHTML = `
+    <summary>Conferir e editar custos por produto</summary>
+    <p>O custo sugerido é o custo médio atual do Estoque. A quantidade usada é a de vendas menos devoluções, com mínimo de zero por item.</p>
+    <p class="dre-cost-status" role="status"></p>
+    <div class="dre-cost-items">${costs.map((item) => `
+      <div class="details-item">
+        <strong>${escapeHtml(item.sku || item.asin || "Sem SKU")}${item.name ? " · " + escapeHtml(item.name) : ""}</strong>
+        <span>Vendas: ${item.sold} · Devoluções: ${item.refunded} · Unidades no cálculo: ${dreCostQuantity(item)}</span>
+        <label>Custo unitário (R$)
+          <input class="dre-cost-unit" type="number" min="0" step="0.0001" value="${escapeAttribute(item.unitCost ?? "")}"
+            ${dreCostQuantity(item) > 0 ? "required" : ""} />
+        </label>
+        <span class="dre-cost-subtotal"></span>
+      </div>`).join("")}</div>`;
+  row.appendChild(panel);
+  const totalInput = row.querySelector(".dre-line-value");
+  totalInput.readOnly = true;
+  const update = () => {
+    const { productCosts } = readDreProductCosts(row);
+    let cents = 0;
+    let missing = 0;
+    const subtotals = panel.querySelectorAll(".dre-cost-subtotal");
+    productCosts.forEach((item, index) => {
+      const quantity = dreCostQuantity(item);
+      const subtotal = Math.round(quantity * (item.unitCost ?? 0) * 100);
+      cents += subtotal;
+      if (quantity > 0 && item.unitCost === null) missing++;
+      subtotals[index].textContent = quantity > 0 && item.unitCost === null
+        ? "Custo pendente de conferência"
+        : "Subtotal: " + currency.format(subtotal / 100);
+    });
+    totalInput.value = (cents / 100).toFixed(2);
+    panel.querySelector(".dre-cost-status").textContent = missing
+      ? `Total parcial. Informe o custo de ${missing} item(ns) antes de salvar.`
+      : "";
+    updateDrePreview();
+  };
+  panel.addEventListener("input", update);
+  panel.addEventListener("invalid", () => { panel.open = true; }, true);
+  if (costs.some((item) => item.unitCost === null && dreCostQuantity(item) > 0)) panel.open = true;
+  update();
+}
+
+function dreCostQuantity(item) {
+  return Math.max(0, item.sold - item.refunded);
+}
+
+function readDreProductCosts(row) {
+  if (!row.productCosts) return {};
+  const inputs = row.querySelectorAll(".dre-cost-unit");
+  return {
+    productCosts: row.productCosts.map((item, index) => ({
+      ...item,
+      unitCost: inputs[index].value === "" ? null : Number(inputs[index].value),
+    })),
+  };
+}
 function normalizeDreCsvLabel(value) {
   return String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().replace(/\s+/g, " ").toLocaleLowerCase("pt-BR");
 }
