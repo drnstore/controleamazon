@@ -7,6 +7,8 @@ import hashlib
 import hmac
 import json
 import os
+import re
+from contextlib import contextmanager
 import secrets
 import sqlite3
 import sys
@@ -104,6 +106,34 @@ def translate_sql(sql):
     return sql
 
 
+PRIMARY_COMPANY = {"code": "principal", "name": "Empresa principal"}
+COMPANY_CODE = re.compile(r"[a-z0-9][a-z0-9-]{1,39}")
+TENANT_NAMESPACE = re.compile(r"company_[0-9a-f]{32}")
+
+
+@contextmanager
+def open_connection(namespace=None, *, create=False):
+    if namespace and not TENANT_NAMESPACE.fullmatch(namespace):
+        raise ValueError("Identificador de empresa inválido.")
+    if is_postgres():
+        psycopg, dict_row = import_psycopg()
+        connection = psycopg.connect(DATABASE_URL, row_factory=dict_row)
+    else:
+        database = DB_PATH if not namespace else DB_PATH.with_name(f"{namespace}.db")
+        connection = sqlite3.connect(database if create or not namespace else database.as_uri() + "?mode=rw",
+                                     uri=bool(namespace and not create))
+        connection.row_factory = sqlite3.Row
+    try:
+        with connection:
+            if namespace and is_postgres():
+                if create:
+                    connection.execute(f'CREATE SCHEMA "{namespace}"')
+                connection.execute(f'SET search_path TO "{namespace}"')
+            yield connection
+    finally:
+        connection.close()
+
+
 def db():
     if is_postgres():
         psycopg, dict_row = import_psycopg()
@@ -114,6 +144,42 @@ def db():
     migrate_schema(connection)
     return connection
 
+def registered_company(code):
+    if code == PRIMARY_COMPANY["code"]:
+        return {**PRIMARY_COMPANY, "namespace": None}
+    if not COMPANY_CODE.fullmatch(code):
+        return None
+    with open_connection() as connection:
+        row = fetchone(connection, "SELECT code, name, namespace FROM companies WHERE code = ?", (code,))
+        return dict(row) if row else None
+
+
+def request_company(handler):
+    if not auth_required():
+        return {**PRIMARY_COMPANY, "namespace": None}
+    payload = decode_session_token(get_cookie_token(handler))
+    if not payload:
+        return None
+    return registered_company(str(payload.get("company") or PRIMARY_COMPANY["code"]))
+
+
+@contextmanager
+def request_db(handler, permission="read"):
+    company = request_company(handler)
+    if not company:
+        write_json(handler, 401, {"error": "Faça login para acessar o sistema."})
+        yield None, None
+        return
+    expected = handler.headers.get("X-Company-Code")
+    if (expected and expected != company["code"]) or (
+        company["namespace"] and not expected and urlparse(handler.path).path != "/api/auth/me"
+    ):
+        write_json(handler, 401, {"error": "A empresa da sessão mudou. Entre novamente para continuar."})
+        yield None, None
+        return
+    with open_connection(company["namespace"]) as connection:
+        user = require_user(handler, connection, permission, company)
+        yield connection, user
 
 def execute(connection, sql, params=()):
     return connection.execute(translate_sql(sql), params)
@@ -144,7 +210,7 @@ def upsert_row(connection, table, columns, values, conflict_column="id"):
     execute(connection, upsert_sql(table, columns, conflict_column), values)
 
 
-def migrate_schema(connection):
+def migrate_schema(connection, *, primary=True, commit=True):
     if is_postgres():
         statements = [
             """
@@ -265,7 +331,11 @@ def migrate_schema(connection):
         month_key TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL,
         PRIMARY KEY (month_key, revision))""")
     add_missing_columns(connection)
-    connection.commit()
+    if primary:
+        connection.execute("""CREATE TABLE IF NOT EXISTS companies (
+            code TEXT PRIMARY KEY, name TEXT NOT NULL, namespace TEXT NOT NULL UNIQUE)""")
+    if commit:
+        connection.commit()
 
 
 def add_missing_columns(connection):
@@ -280,7 +350,7 @@ def ensure_column(connection, table, column, definition):
             connection,
             """
             SELECT 1 FROM information_schema.columns
-            WHERE table_name = ? AND column_name = ?
+            WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?
             """,
             (table, column),
         )
@@ -339,6 +409,7 @@ def normalize_email(email):
 def create_session_token(user):
     payload = {
         "uid": user["id"],
+        "company": user["companyCode"],
         "email": user["email"],
         "role": user["role"],
         "exp": int(time.time()) + SESSION_MAX_AGE,
@@ -403,7 +474,7 @@ def has_permission(user, permission):
     return "*" in permissions or permission in permissions
 
 
-def require_user(handler, connection, permission="read"):
+def require_user(handler, connection, permission="read", company=None):
     user = user_from_request(handler, connection)
     if not user:
         write_json(handler, 401, {"error": "Faça login para acessar o sistema."})
@@ -411,7 +482,8 @@ def require_user(handler, connection, permission="read"):
     if not has_permission(user, permission):
         write_json(handler, 403, {"error": "Seu usuario nao tem permissao para esta acao."})
         return None
-    return user
+    company = company or PRIMARY_COMPANY
+    return {**user, "companyCode": company["code"], "companyName": company["name"]}
 
 
 def safe_user(user):
@@ -420,6 +492,8 @@ def safe_user(user):
         "email": user["email"],
         "name": user["name"],
         "role": user["role"],
+        "companyCode": user.get("companyCode", PRIMARY_COMPANY["code"]),
+        "companyName": user.get("companyName", PRIMARY_COMPANY["name"]),
     }
 
 
@@ -571,6 +645,55 @@ def users_count(connection):
     return int(row_value(row, "total"))
 
 
+def handle_companies(handler):
+    with request_db(handler, "users:write") as (connection, user):
+        if not user:
+            return
+        if not auth_required() or user["companyCode"] != PRIMARY_COMPANY["code"]:
+            write_json(handler, 403, {"error": "Somente o administrador da empresa principal pode cadastrar empresas."})
+            return
+        payload = read_json(handler)
+        code = str(payload.get("code") or "").strip().lower()
+        name = str(payload.get("name") or "").strip()
+        email = normalize_email(payload.get("email"))
+        admin_name = str(payload.get("adminName") or "").strip()
+        password = str(payload.get("password") or "")
+        if not COMPANY_CODE.fullmatch(code) or code == PRIMARY_COMPANY["code"]:
+            write_json(handler, 400, {"error": "Use um código de 2 a 40 caracteres, com letras minúsculas, números ou hífens."})
+            return
+        if not name or len(name) > 120 or not admin_name or len(admin_name) > 120 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email) or len(email) > 254 or not 12 <= len(password) <= 128:
+            write_json(handler, 400, {"error": "Informe nome, responsável, e-mail válido e senha de 12 a 128 caracteres."})
+            return
+        namespace = "company_" + uuid.uuid4().hex
+        registry_insert = """INSERT INTO companies (code, name, namespace) VALUES (?, ?, ?)
+                             ON CONFLICT (code) DO NOTHING RETURNING code"""
+        if is_postgres():
+            inserted = fetchone(connection, registry_insert, (code, name, namespace))
+            if inserted:
+                connection.execute(f'CREATE SCHEMA "{namespace}"')
+                connection.execute(f'SET search_path TO "{namespace}"')
+                create_company_user(connection, email, admin_name, password)
+        else:
+            inserted = fetchone(connection, registry_insert, (code, name, namespace))
+            if inserted:
+                with open_connection(namespace, create=True) as company_connection:
+                    create_company_user(company_connection, email, admin_name, password)
+        if not inserted:
+            write_json(handler, 409, {"error": "Já existe uma empresa com esse código."})
+            return
+        connection.commit()
+        write_json(handler, 201, {"company": {"code": code, "name": name, "email": email}})
+
+
+def create_company_user(connection, email, name, password):
+    migrate_schema(connection, primary=False, commit=False)
+    timestamp = now_ms()
+    execute(connection, """INSERT INTO users
+        (id, email, name, role, password_hash, active, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        (str(uuid.uuid4()), email, name, "admin", hash_password(password), active_value(True), timestamp, timestamp))
+
+
 def handle_login(handler):
     if not auth_required():
         write_json(handler, 200, {"ok": True, "user": safe_user(local_user()), "authRequired": False})
@@ -579,12 +702,16 @@ def handle_login(handler):
     payload = read_json(handler)
     email = normalize_email(payload.get("email"))
     password = str(payload.get("password") or "")
-    with db() as connection:
+    company = registered_company(str(payload.get("company") or PRIMARY_COMPANY["code"]).strip().lower())
+    if not company:
+        write_json(handler, 401, {"error": "Empresa, e-mail ou senha inválidos."})
+        return
+    with open_connection(company["namespace"]) as connection:
         row = fetchone(connection, "SELECT * FROM users WHERE email = ? AND active = ?", (email, active_value(True)))
         if not row or not verify_password(password, row["password_hash"]):
-            write_json(handler, 401, {"error": "Email ou senha invalidos."})
+            write_json(handler, 401, {"error": "Empresa, e-mail ou senha inválidos."})
             return
-        user = dict(row)
+        user = {**dict(row), "companyCode": company["code"], "companyName": company["name"]}
         audit(connection, user, "login", "users", user["id"], note="Login realizado")
         connection.commit()
         write_json(handler, 200, {"ok": True, "user": safe_user(user)}, {"Set-Cookie": cookie_header(create_session_token(user))})
@@ -595,30 +722,23 @@ def handle_logout(handler):
         write_json(handler, 200, {"ok": True, "authRequired": False})
         return
 
-    with db() as connection:
-        user = user_from_request(handler, connection)
-        if user:
-            audit(connection, user, "logout", "users", user["id"], note="Logout realizado")
-            connection.commit()
+    company = request_company(handler)
+    if company:
+        with open_connection(company["namespace"]) as connection:
+            user = user_from_request(handler, connection)
+            if user:
+                audit(connection, user, "logout", "users", user["id"], note="Logout realizado")
     write_json(handler, 200, {"ok": True}, {"Set-Cookie": clear_cookie_header()})
 
 
 def handle_me(handler):
-    if not auth_required():
-        write_json(handler, 200, {"user": safe_user(local_user()), "authRequired": False})
-        return
-
-    with db() as connection:
-        user = user_from_request(handler, connection)
-        if not user:
-            write_json(handler, 401, {"error": "Faça login para acessar o sistema."})
-            return
-        write_json(handler, 200, {"user": safe_user(user)})
+    with request_db(handler) as (_, user):
+        if user:
+            write_json(handler, 200, {"user": safe_user(user), "authRequired": auth_required()})
 
 
 def handle_users(handler):
-    with db() as connection:
-        user = require_user(handler, connection, "users:write")
+    with request_db(handler, "users:write") as (connection, user):
         if not user:
             return
         if handler.command == "GET":
@@ -759,7 +879,7 @@ class Handler(SimpleHTTPRequestHandler):
         path = urlparse(self.path).path
         try:
             if path in ["/health", "/api/health"]:
-                with db() as connection:
+                with open_connection() as connection:
                     fetchone(connection, "SELECT 1 AS ok")
                 write_json(self, 200, {"status": "ok", "database": "ok"})
                 return
@@ -770,8 +890,7 @@ class Handler(SimpleHTTPRequestHandler):
                 handle_users(self)
                 return
             if path == "/api/data":
-                with db() as connection:
-                    user = require_user(self, connection, "read")
+                with request_db(self) as (connection, user):
                     if not user:
                         return
                     cash_row = fetchone(connection, "SELECT data FROM cash_state WHERE id = 'main'")
@@ -798,14 +917,28 @@ class Handler(SimpleHTTPRequestHandler):
                         },
                     )
                 return
+            if path not in {"/", "/index.html", "/app.js", "/styles.css", "/amazon-dre.js"}:
+                self.send_error(404)
+                return
             super().do_GET()
+
         except Exception as error:
             print(f"GET {path} failed: {error}", file=sys.stderr)
             write_json(self, 500, {"error": public_error(error)})
 
+    # Apply the same public file boundary to HEAD.
+    def do_HEAD(self):
+        if urlparse(self.path).path not in {"/", "/index.html", "/app.js", "/styles.css", "/amazon-dre.js"}:
+            self.send_error(404)
+            return
+        super().do_HEAD()
+
     def do_POST(self):
         path = urlparse(self.path).path
         try:
+            if self.headers.get("Sec-Fetch-Site") == "cross-site":
+                write_json(self, 403, {"error": "Origem não permitida."})
+                return
             if path == "/api/auth/login":
                 handle_login(self)
                 return
@@ -816,9 +949,12 @@ class Handler(SimpleHTTPRequestHandler):
                 handle_users(self)
                 return
 
+            if path == "/api/companies":
+                handle_companies(self)
+                return
+
             permission = post_permission(path)
-            with db() as connection:
-                user = require_user(self, connection, permission)
+            with request_db(self, permission) as (connection, user):
                 if not user:
                     return
                 payload = read_json(self)
@@ -837,8 +973,8 @@ class Handler(SimpleHTTPRequestHandler):
                     return
 
                 if path == "/api/bootstrap":
-                    if users_count(connection) == 0:
-                        write_json(self, 403, {"error": "Crie o administrador inicial antes de importar dados."})
+                    if auth_required():
+                        write_json(self, 403, {"error": "A importação automática do navegador está desativada para empresas autenticadas."})
                         return
                     bootstrap_data(connection, user, payload)
                     connection.commit()
@@ -959,8 +1095,7 @@ class Handler(SimpleHTTPRequestHandler):
                 write_json(self, 404, {"error": "Endpoint nao encontrado."})
                 return
             record_id = unquote(path.rsplit("/", 1)[-1])
-            with db() as connection:
-                user = require_user(self, connection, permission)
+            with request_db(self, permission) as (connection, user):
                 if not user:
                     return
                 if table == "dre_records":
