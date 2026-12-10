@@ -42,6 +42,7 @@ let currentProductPhoto = "";
 let currentPurchaseAttachment = "";
 let backendEnabled = false;
 let currentUser = null;
+let authenticatedBackend = false;
 let activeTab = "dashboard";
 let dashboardMoneyVisible = localStorage.getItem("dashboardMoneyVisible") !== "false";
 
@@ -265,6 +266,10 @@ async function init() {
   db = await openDatabaseWithTimeout();
   bindEvents();
   backendEnabled = await checkBackend();
+  if (!backendEnabled && !["localhost", "127.0.0.1", "[::1]", ""].includes(location.hostname)) {
+    showLogin("Servidor indisponível. Recarregue a página para tentar novamente.");
+    return;
+  }
 
   if (backendEnabled) {
     currentUser = await loadCurrentUser();
@@ -272,10 +277,11 @@ async function init() {
       showLogin();
       return;
     }
-    await setupBackend();
+    if (!authenticatedBackend) await setupBackend();
   }
 
   await refreshData();
+  if (currentUser) hideLogin();
 }
 
 function openDatabaseWithTimeout() {
@@ -331,7 +337,10 @@ async function checkBackend() {
 async function apiRequest(path, options = {}) {
   const response = await fetch(path, {
     method: options.method || "GET",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      ...(currentUser?.companyCode ? { "X-Company-Code": currentUser.companyCode } : {}),
+    },
     body: options.body ? JSON.stringify(options.body) : undefined,
     credentials: "same-origin",
   });
@@ -340,6 +349,7 @@ async function apiRequest(path, options = {}) {
   if (!response.ok) {
     if (response.status === 401 && !options.skipAuthRedirect) {
       currentUser = null;
+      document.querySelectorAll("dialog[open]").forEach((dialog) => dialog.close());
       renderAuthState();
       showLogin(payload.error || "Entre novamente para continuar.");
     }
@@ -352,8 +362,8 @@ async function loadCurrentUser() {
   try {
     const payload = await apiRequest("/api/auth/me", { skipAuthRedirect: true });
     currentUser = payload.user || null;
+    authenticatedBackend = payload.authRequired !== false;
     renderAuthState();
-    if (currentUser) hideLogin();
     return currentUser;
   } catch (error) {
     currentUser = null;
@@ -379,6 +389,13 @@ function hideLogin() {
 function renderAuthState() {
   if (!dom.userPanel) return;
   dom.userPanel.hidden = !currentUser;
+  const companyButton = document.getElementById("openCompanyDialog");
+  if (companyButton) {
+    companyButton.hidden = !authenticatedBackend ||
+      currentUser?.role !== "admin" || currentUser?.companyCode !== "principal";
+  }
+  const companyName = document.getElementById("activeCompanyName");
+  if (companyName) companyName.textContent = currentUser?.companyName || "Operação FBA";
   dom.currentUserName.textContent = currentUser
     ? `${currentUser.name || currentUser.email} - ${currentUser.role}`
     : "";
@@ -389,21 +406,16 @@ async function handleLogin(event) {
   dom.loginError.textContent = "";
 
   try {
-    const payload = await apiRequest("/api/auth/login", {
+    await apiRequest("/api/auth/login", {
       method: "POST",
       body: {
+        company: document.getElementById("loginCompany")?.value.trim() || "",
         email: dom.loginEmail.value.trim(),
         password: dom.loginPassword.value,
       },
       skipAuthRedirect: true,
     });
-    currentUser = payload.user;
-    renderAuthState();
-    hideLogin();
-    backendEnabled = true;
-    await setupBackend();
-    await refreshData();
-    showToast("Login realizado com sucesso.");
+    location.reload();
   } catch (error) {
     dom.loginError.textContent = error.message || "Nao foi possivel entrar.";
   }
@@ -417,7 +429,7 @@ async function handleLogout() {
   }
   currentUser = null;
   renderAuthState();
-  showLogin("Voce saiu do sistema.");
+  location.reload();
 }
 
 function openDatabase() {
@@ -511,7 +523,7 @@ async function refreshData() {
     cashState = normalizeCashState(data.cashState);
     accountEntries = (data.accountEntries || []).sort(compareAccountEntries);
     accountMonths = (data.accountMonths || []).sort(compareAccountMonths);
-    await mirrorServerDataLocally(
+    if (!authenticatedBackend) await mirrorServerDataLocally(
       data.products,
       data.movements,
       data.shipments || [],
@@ -562,7 +574,41 @@ async function mirrorServerDataLocally(serverProducts, serverMovements, serverSh
   });
 }
 
+function bindCompanyRegistration() {
+  const dialog = document.getElementById("companyDialog");
+  if (!dialog) return;
+  const form = document.getElementById("companyForm");
+  const status = document.getElementById("companyStatus");
+  const submit = document.getElementById("saveCompany");
+  document.getElementById("openCompanyDialog").addEventListener("click", () => {
+    dom.userPanel.open = false;
+    form.reset();
+    submit.disabled = false;
+    status.textContent = "";
+    dialog.showModal();
+  });
+  document.getElementById("closeCompanyDialog").addEventListener("click", () => dialog.close());
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    submit.disabled = true;
+    status.textContent = "";
+    try {
+      const { company } = await apiRequest("/api/companies", {
+        method: "POST",
+        body: Object.fromEntries(new FormData(form)),
+      });
+      form.reset();
+      status.textContent = `${company.name} cadastrada. Na tela de login, use o código ${company.code} e o e-mail ${company.email}.`;
+    } catch (error) {
+      status.textContent = error.message;
+      submit.disabled = false;
+    }
+  });
+}
+
 function bindEvents() {
+  bindCompanyRegistration();
   if (dom.loginForm) dom.loginForm.addEventListener("submit", handleLogin);
   if (dom.logoutButton) dom.logoutButton.addEventListener("click", handleLogout);
   dom.navTabs.addEventListener("click", handleTabClick);
