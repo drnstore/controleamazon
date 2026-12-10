@@ -588,6 +588,25 @@ function bindCompanyRegistration() {
     dialog.showModal();
   });
   document.getElementById("closeCompanyDialog").addEventListener("click", () => dialog.close());
+  const archive = document.getElementById("archiveCompany");
+  const archiveCode = document.getElementById("archiveCompanyCode");
+  archive?.addEventListener("click", async () => {
+    const code = archiveCode.value.trim().toLowerCase();
+    if (!code || code === "principal") {
+      status.textContent = "Informe o código de uma empresa secundária.";
+      return;
+    }
+    archive.disabled = true;
+    try {
+      await apiRequest("/api/companies", { method: "POST", body: { action: "archive", code } });
+      archiveCode.value = "";
+      status.textContent = `Empresa ${code} arquivada. O acesso foi bloqueado.`;
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      archive.disabled = false;
+    }
+  });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (submit.disabled) return;
