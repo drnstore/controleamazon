@@ -1402,6 +1402,7 @@ function addDreLine(type, line = null) {
 
   if (type === "income") dom.dreIncomeRows.appendChild(row);
   if (type === "expense") dom.dreExpenseRows.appendChild(row);
+  if (line?.productCosts?.length) attachDreProductCosts(row, line.productCosts);
 }
 
 function readDreLines(container) {
@@ -1410,6 +1411,7 @@ function readDreLines(container) {
   return [...container.querySelectorAll(".dre-line-row:not([data-amazon-source])")]
     .map((row) => ({
       ...(originals || []).find((line) => line.id === row.dataset.lineId),
+      ...(row.productCosts ? readDreProductCosts(row) : {}),
       id: row.dataset.lineId || uid(),
       label: row.querySelector(".dre-line-label").value.trim(),
       value: toMoneyNumber(row.querySelector(".dre-line-value").value),
