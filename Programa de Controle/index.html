@@ -657,7 +657,13 @@ dialog{container:records / inline-size}
           <label>E-mail do administrador<input name="email" type="email" maxlength="254" required /></label>
           <label>Senha inicial<input name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password" required /></label>
         </div>
-        <p id="companyStatus" class="dashboard-subtitle" role="status"></p>
+                <p id="companyStatus" class="dashboard-subtitle" role="status"></p>
+        <details>
+          <summary>Arquivar empresa</summary>
+          <label>Código da empresa a arquivar<input id="archiveCompanyCode" autocomplete="off" /></label>
+          <p>O arquivamento bloqueia o acesso à empresa e mantém seus registros.</p>
+          <button id="archiveCompany" class="danger-button" type="button">Arquivar pelo código</button>
+        </details>
         <div class="modal-actions">
           <button id="closeCompanyDialog" class="ghost-button" type="button">Fechar</button>
           <button id="saveCompany" class="primary-button" type="submit">Cadastrar empresa</button>
@@ -1173,7 +1179,7 @@ dialog{container:records / inline-size}
       <div class="modal-actions"><button type="button" id="cancelAmazonImport" class="ghost-button">Cancelar</button><button type="button" id="confirmAmazonImport" class="primary-button" hidden>Confirmar Importação</button></div>
     </dialog>
     <script src="amazon-dre.js?v=5"></script>
-    <script src="app.js?v=47"></script>
+    <script src="app.js?v=48"></script>
   <script>
 (()=>{
  const theme=document.querySelector('#themeSwitch'),rail=document.querySelector('.nav-tabs'),toggle=document.querySelector('#railToggle');
