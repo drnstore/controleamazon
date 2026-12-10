@@ -102,7 +102,8 @@ dialog{container:records / inline-size}
 :root .login-overlay{background:var(--bg)}
 :root .user-panel{color:var(--text)}
 .dre-product-costs{padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel-soft)}
-.dre-product-costs summary{cursor:pointer;font-weight:700}
+.dre-editor[hidden],.dre-product-costs[hidden]{display:none}
+.dre-product-costs h3{margin:12px 0}
 .dre-cost-items{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:8px}
 .dre-cost-items strong{display:block;overflow-wrap:anywhere}
 .dre-cost-items label{display:grid;gap:4px;margin:6px 0}
@@ -1144,7 +1145,7 @@ dialog{container:records / inline-size}
       <div id="amazonImportPreview" aria-live="polite"></div>
       <div class="modal-actions"><button type="button" id="cancelAmazonImport" class="ghost-button">Cancelar</button><button type="button" id="confirmAmazonImport" class="primary-button" hidden>Confirmar Importação</button></div>
     </dialog>
-    <script src="amazon-dre.js?v=4"></script>
+    <script src="amazon-dre.js?v=5"></script>
     <script src="app.js?v=46"></script>
   <script>
 (()=>{
