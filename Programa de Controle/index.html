@@ -107,6 +107,9 @@ dialog{container:records / inline-size}
 .dre-cost-items{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:8px}
 .dre-cost-items strong{display:block;overflow-wrap:anywhere}
 .dre-cost-items label{display:grid;gap:4px;margin:6px 0}
+.user-actions{position:absolute;right:0;top:100%;min-width:175px;display:grid;gap:4px;padding:6px;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow)}
+.user-panel:not([open]) .user-actions{display:none}
+#activeCompanyName{max-width:32vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style></head>
   <body>
     <aside class="sidebar" aria-label="Navegacao principal">
@@ -114,12 +117,15 @@ dialog{container:records / inline-size}
         <svg class="drn-logo" viewBox="0 0 733.227 259.172" role="img" aria-label="DRN"><g transform="translate(-55.3825 428.5328) scale(1 -1)" fill="currentColor"><path transform="translate(733.599 428.5328)" d="M0 0H55.01V-257.754L-128.971-128.968 -129.155-239.355 -184.165-257.754V-.365L-.185-128.968Z"/><path transform="translate(541.1322 223.5182)" d="M0 0L-153.384 63.351H-.496V204.834H-239.588V149.491L-55.689 149.64V120.018H-239.588V44.3L0-54.157Z"/><path transform="translate(294.7415 428.3522)" d="M0 0H-238.99L-239.098-75.387H-183.98V-55.194H-55.194L-55.01-118.85 -183.98-164.485V-146.014H-239.199L-239.359-257.573 0-160.797V-55.369H.006V0Z"/><path fill="#35ac9d" d="M55.6 297.295h55.106v40.715H55.6Z"/></g></svg>
         <div>
           <strong>Controle Amazon</strong>
-          <small>Operação FBA</small>
+          <small id="activeCompanyName">Operação FBA</small>
         </div>
       </div>
       <button type="button" class="skin-button rail-toggle" id="railToggle" aria-label="Expandir menu" aria-expanded="false">☰</button><button type="button" class="skin-button" id="themeSwitch" aria-label="Ativar modo noite">☀</button><details id="userPanel" class="user-panel" hidden>
         <summary><span class="user-avatar" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7" r="4"/><path d="M4 22v-3a8 8 0 0 1 16 0v3Z"/></svg></span><span id="currentUserName">Usuário</span><span aria-hidden="true">⌄</span></summary>
-        <button id="logoutButton" type="button">Sair</button>
+                <div class="user-actions">
+          <button id="openCompanyDialog" class="ghost-button" type="button" hidden>Cadastrar empresa</button>
+          <button id="logoutButton" class="ghost-button" type="button">Sair</button>
+        </div>
       </details>
       <nav class="nav-tabs">
         <button type="button" class="active" data-tab="dashboard"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7M5 9v12h14V9M9 21v-8h6v8"/></svg>Dashboard</button>
@@ -625,6 +631,10 @@ dialog{container:records / inline-size}
           <h1>Entrar no sistema</h1>
         </div>
         <label>
+          Código da empresa
+          <input id="loginCompany" type="text" placeholder="principal" maxlength="40" autocapitalize="none" />
+        </label>
+        <label>
           Email
           <input id="loginEmail" type="email" autocomplete="username" required />
         </label>
@@ -637,6 +647,23 @@ dialog{container:records / inline-size}
       </form>
     </section>
 
+    <dialog id="companyDialog" class="modal" aria-labelledby="companyTitle">
+      <form id="companyForm">
+        <h2 id="companyTitle">Cadastrar empresa</h2>
+        <div class="form-grid">
+          <label>Nome da empresa<input name="name" maxlength="120" required /></label>
+          <label>Código para login<input name="code" pattern="[a-z0-9][a-z0-9\-]{1,39}" minlength="2" maxlength="40" autocapitalize="none" required /></label>
+          <label>Nome do administrador<input name="adminName" maxlength="120" required /></label>
+          <label>E-mail do administrador<input name="email" type="email" maxlength="254" required /></label>
+          <label>Senha inicial<input name="password" type="password" minlength="12" maxlength="128" autocomplete="new-password" required /></label>
+        </div>
+        <p id="companyStatus" class="dashboard-subtitle" role="status"></p>
+        <div class="modal-actions">
+          <button id="closeCompanyDialog" class="ghost-button" type="button">Fechar</button>
+          <button id="saveCompany" class="primary-button" type="submit">Cadastrar empresa</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="productDialog" class="modal">
       <form id="productForm" method="dialog">
         <div class="modal-header">
@@ -1146,7 +1173,7 @@ dialog{container:records / inline-size}
       <div class="modal-actions"><button type="button" id="cancelAmazonImport" class="ghost-button">Cancelar</button><button type="button" id="confirmAmazonImport" class="primary-button" hidden>Confirmar Importação</button></div>
     </dialog>
     <script src="amazon-dre.js?v=5"></script>
-    <script src="app.js?v=46"></script>
+    <script src="app.js?v=47"></script>
   <script>
 (()=>{
  const theme=document.querySelector('#themeSwitch'),rail=document.querySelector('.nav-tabs'),toggle=document.querySelector('#railToggle');
