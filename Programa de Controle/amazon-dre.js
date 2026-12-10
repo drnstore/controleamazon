@@ -122,7 +122,11 @@ function fillDreProductCosts(units) {
     const skuCode = normalizeCode(sku);
     const asinCode = normalizeCode(asin || sku);
     const skuMatches = findProducts("sku", skuCode);
-    const matches = skuMatches.length ? skuMatches : findProducts("asin", asinCode);
+    const asinMatches = skuMatches.length ? [] : findProducts("asin", asinCode);
+    const exactMatches = skuMatches.length ? skuMatches : asinMatches;
+    const matches = exactMatches.length || skuCode !== "0006-PB-BRANCO"
+      ? exactMatches
+      : findProducts("sku", "0006-PB");
     const product = matches.length === 1 ? matches[0] : null;
     const suggestedCost = product ? suggestDreUnitCost(product) : null;
     const previous = saved.find((item) => item.sku === sku && item.asin === (asin || ""));
