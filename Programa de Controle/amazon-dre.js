@@ -124,17 +124,30 @@ function fillDreProductCosts(units) {
     const skuMatches = findProducts("sku", skuCode);
     const matches = skuMatches.length ? skuMatches : findProducts("asin", asinCode);
     const product = matches.length === 1 ? matches[0] : null;
-    const average = product ? calculateProduct(product).averageCost : 0;
+    const suggestedCost = product ? suggestDreUnitCost(product) : null;
     const previous = saved.find((item) => item.sku === sku && item.asin === (asin || ""));
     return {
       sku, asin: asin || "", sold, refunded,
       name: product?.name || previous?.name || "",
-      unitCost: previous?.unitCost ?? (average > 0 ? Number(average.toFixed(4)) : null),
+      unitCost: previous?.unitCost ?? suggestedCost,
     };
   });
   attachDreProductCosts(row, costs);
 }
 
+function suggestDreUnitCost(product) {
+  const { total, averageCost } = calculateProduct(product);
+  if (total > 0) return averageCost > 0 ? Number(averageCost.toFixed(4)) : null;
+
+  let latest = null;
+  for (const batch of product.batches || []) {
+    const cost = Number(batch.unitCost);
+    if (!Number.isFinite(cost) || cost <= 0) continue;
+    const receivedAt = Number(batch.receivedAt) || 0;
+    if (!latest || receivedAt >= latest.receivedAt) latest = { cost, receivedAt };
+  }
+  return latest ? Number(latest.cost.toFixed(4)) : null;
+}
 function attachDreProductCosts(row, costs) {
   row.productCosts = costs;
   row.querySelector(".dre-product-costs")?.remove();
@@ -143,7 +156,7 @@ function attachDreProductCosts(row, costs) {
   panel.style.gridColumn = "1 / -1";
   panel.innerHTML = `
     <summary>Conferir e editar custos por produto</summary>
-    <p>O custo sugerido é o custo médio atual do Estoque. A quantidade usada é a de vendas menos devoluções, com mínimo de zero por item.</p>
+    <p>A sugestão usa o custo médio atual do Estoque. Se o saldo estiver zerado, usa o custo unitário do lote cadastrado mais recente com custo positivo. A quantidade usada é a de vendas menos devoluções, com mínimo de zero por item.</p>
     <p class="dre-cost-status" role="status"></p>
     <div class="dre-cost-items">${costs.map((item) => `
       <div class="details-item">
